@@ -3,7 +3,7 @@ import { db } from '../db/db';
 import { AppSettings } from '../types';
 import { 
   Settings as SettingsIcon, Download, Upload, Trash2, 
-  Check, Save, Database, FileSpreadsheet 
+  Check, Save, Database, FileSpreadsheet, AlertTriangle, X 
 } from 'lucide-react';
 
 interface SettingsViewProps {
@@ -21,6 +21,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [defaultDueDay, setDefaultDueDay] = useState(10);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  // Custom confirmation modal state for clear data (bypasses iframe window.confirm blocking)
+  const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
+  const [isClearing, setIsClearing] = useState(false);
 
   useEffect(() => {
     if (settings) {
@@ -101,7 +105,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         }
 
         if (window.confirm('Are you sure you want to restore this backup? This will replace current local records.')) {
-          await db.transaction('rw', db.students, db.batches, db.attendance, db.feeRecords, db.payments, db.settings, async () => {
+          await db.transaction('rw', [db.students, db.batches, db.attendance, db.feeRecords, db.payments, db.settings], async () => {
             await db.students.clear();
             await db.batches.clear();
             await db.attendance.clear();
@@ -128,40 +132,62 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     reader.readAsText(file);
   };
 
-  const handleClearAllData = async () => {
-    if (window.confirm('WARNING: This will permanently delete all students, batches, attendance, fee records, and payment history from this device! Are you absolutely sure?')) {
-      if (window.confirm('Final confirmation: Delete all TutorTrack local data?')) {
-        try {
-          db.close();
-          // Explicitly clear all Dexie tables first
-          await db.transaction('rw', db.students, db.batches, db.attendance, db.feeRecords, db.payments, db.settings, async () => {
-            await db.students.clear();
-            await db.batches.clear();
-            await db.attendance.clear();
-            await db.feeRecords.clear();
-            await db.payments.clear();
-            await db.settings.clear();
-          });
+  const handleOpenClearModal = () => {
+    setIsConfirmModalOpen(true);
+  };
 
-          // Delete underlying IndexedDB database
-          await new Promise((resolve) => {
-            const req = indexedDB.deleteDatabase('TutorTrackDatabase');
-            req.onsuccess = () => resolve(true);
-            req.onerror = () => resolve(true);
-            req.onblocked = () => resolve(true);
-          });
+  const handleExecuteClearAllData = async () => {
+    setErrorMsg('');
+    try {
+      setIsClearing(true);
 
-          // Clear local/session storage
-          localStorage.clear();
-          sessionStorage.clear();
-          
-          alert('All application data has been cleared successfully.');
-        } catch (err) {
-          console.error('Error clearing data:', err);
-          alert('Error clearing data. Please try again.');
-        }
-        window.location.reload();
+      // Ensure DB is open and explicitly clear all Dexie tables before closing
+      if (!db.isOpen()) {
+        await db.open();
       }
+      await db.transaction('rw', [db.students, db.batches, db.attendance, db.feeRecords, db.payments, db.settings], async () => {
+        await db.students.clear();
+        await db.batches.clear();
+        await db.attendance.clear();
+        await db.feeRecords.clear();
+        await db.payments.clear();
+        await db.settings.clear();
+      });
+
+      // Close active Dexie connection before deleting the IndexedDB database
+      db.close();
+
+      // Delete underlying IndexedDB database
+      await new Promise<void>((resolve) => {
+        const timeout = window.setTimeout(() => resolve(), 1500);
+        const req = indexedDB.deleteDatabase('TutorTrackDatabase');
+        req.onsuccess = () => {
+          window.clearTimeout(timeout);
+          resolve();
+        };
+        req.onerror = () => {
+          window.clearTimeout(timeout);
+          resolve();
+        };
+        req.onblocked = () => {
+          window.clearTimeout(timeout);
+          resolve();
+        };
+      });
+
+      localStorage.clear();
+      sessionStorage.clear();
+
+      setIsConfirmModalOpen(false);
+      setIsClearing(false);
+      setSuccessMsg('All application data has been cleared successfully.');
+      window.location.reload();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.error('Error clearing application data:', err);
+      setErrorMsg(`Failed to clear application data: ${message}`);
+      setIsConfirmModalOpen(false);
+      setIsClearing(false);
     }
   };
 
@@ -194,6 +220,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div className="p-4 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-sm flex items-center space-x-2">
           <Check className="w-5 h-5 flex-shrink-0" />
           <span>{successMsg}</span>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-4 bg-red-50 border border-red-200 text-red-800 rounded-2xl text-sm flex items-center space-x-2">
+          <AlertTriangle className="w-5 h-5 flex-shrink-0" />
+          <span>{errorMsg}</span>
         </div>
       )}
 
@@ -314,15 +347,68 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>Danger Zone</span>
         </h3>
         <p className="text-xs text-red-700 mb-4">
-          Permanently delete all students, attendance, fee records, and payment history from this device.
+          Permanently delete all students, batches, attendance, fee records, and payment history from this device.
         </p>
         <button
-          onClick={handleClearAllData}
+          onClick={handleOpenClearModal}
           className="bg-red-600 hover:bg-red-700 text-white font-semibold px-4 py-2.5 rounded-xl text-xs shadow-md transition-colors"
         >
           Clear All Application Data
         </button>
       </div>
+
+      {/* Custom Confirmation Modal for Clearing Data (Bypasses sandboxed iframe window.confirm blocking) */}
+      {isConfirmModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 text-slate-800 animate-in fade-in zoom-in duration-200">
+            <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+              <div className="flex items-center space-x-2 text-red-600">
+                <AlertTriangle className="w-6 h-6" />
+                <h3 className="font-bold text-lg">Clear All Application Data?</h3>
+              </div>
+              <button 
+                onClick={() => setIsConfirmModalOpen(false)} 
+                disabled={isClearing}
+                className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-500"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 mb-6">
+              <p className="text-sm text-slate-600">
+                WARNING: This action is <strong className="text-red-600">irreversible</strong>. It will permanently delete all students, batches, attendance history, fee records, and payment data stored locally on this device.
+              </p>
+              <p className="text-xs text-slate-500">
+                Make sure you have exported a JSON backup if you wish to preserve your records before clearing.
+              </p>
+            </div>
+
+            <div className="flex space-x-3">
+              <button
+                type="button"
+                disabled={isClearing}
+                onClick={() => setIsConfirmModalOpen(false)}
+                className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 font-medium text-sm hover:bg-slate-50 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={isClearing}
+                onClick={handleExecuteClearAllData}
+                className="flex-1 bg-red-600 hover:bg-red-700 text-white font-semibold py-2.5 rounded-xl shadow-md transition-colors text-sm flex items-center justify-center space-x-2"
+              >
+                {isClearing ? (
+                  <span>Clearing Data...</span>
+                ) : (
+                  <span>Yes, Delete All Data</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
