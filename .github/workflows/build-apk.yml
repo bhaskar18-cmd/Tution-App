@@ -19,7 +19,7 @@ jobs:
           node-version: 22
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
@@ -38,15 +38,39 @@ jobs:
       - name: Build Web Application
         run: bun run build
 
-      - name: Add Capacitor Android Platform & Sync
-        run: bun x cap add android || bun x cap sync android
+      - name: Add or Sync Capacitor Android Platform
+        run: |
+          if [ ! -d "android" ]; then
+            bun x cap add android
+          else
+            bun x cap sync android
+          fi
 
       - name: Generate Android App Icons
-        run: bun run icons
+        run: |
+          if [ ! -f "assets/icon.png" ] && [ -f "public/logo.png" ]; then
+            mkdir -p assets && cp public/logo.png assets/icon.png
+          fi
+          if [ -f "assets/icon.png" ]; then
+            if ! node -e "require('sharp')" 2>/dev/null; then
+              npm rebuild sharp
+            fi
+            npx --no-install capacitor-assets generate --android
+          fi
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 36 & Build Tools
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Build Android Debug APK
         working-directory: ./android
-        run: ./gradlew assembleDebug
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
