@@ -1,0 +1,37 @@
+name: Generate Permanent Key
+
+on:
+  workflow_dispatch:
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Generate Keystore and Base64
+        run: |
+          keytool -genkeypair -v \
+            -keystore tutortrack-release.keystore \
+            -alias tutortrack-key \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass "Bhaskar2001key" \
+            -keypass "Bhaskar2001key" \
+            -dname "CN=Bhaskar Karmakar, O=TutorTrack, C=IN"
+
+          base64 -w 0 tutortrack-release.keystore > tutortrack-base64.txt
+
+      - name: Upload Keystore & Base64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tutortrack-signing-key
+          path: |
+            tutortrack-release.keystore
+            tutortrack-base64.txt
